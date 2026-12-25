@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: HaifengHelper
+## Notes: 角色快照与离线建议，输入 /hf 打开
+## Version: 1.0.0
+## SavedVariables: HaifengHelperDB
+Advice.lua
+Collect.lua
+Panel.lua

@@ -1,0 +1,13 @@
+# Game, local configuration and private notes
+WTF/
+SavedVariables/
+settings.json
+角色快照/
+角色建议/
+*.bak
+*.zip
+*.tmp
+*.old
+__pycache__/
+.venv/
+# Only commit the shipped templates. Never copy a live AddOns directory here.

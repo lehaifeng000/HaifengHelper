@@ -1,0 +1,3 @@
+-- HaifengHelper offline notes v1
+local _, H = ...
+H.notes = { ["*"] = { stamp = "本地", text = "# 开始使用\n输入 /hf 查看角色。使用安装包中的同步工具导入建议，之后输入 /reload。" } }
