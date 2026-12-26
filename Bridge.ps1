@@ -1,4 +1,4 @@
-﻿# HaifengHelper 1.1.0 | Windows PowerShell 5.1+ | local files only
+﻿# HaifengHelper 1.2.0 | Windows PowerShell 5.1+ | local files only
 [CmdletBinding()]
 param(
     [ValidateSet('Setup','Install','Watch','Once','Unlink')][string]$Mode = 'Watch',
@@ -55,15 +55,15 @@ function Find-Game([string]$Folder) {
     return $path
 }
 function Backup-Package([string]$Folder) {
-    $zip = Join-Path $Folder 'HaifengHelper-1.1.0.zip'
+    $zip = Join-Path $Folder 'HaifengHelper-1.2.0.zip'
     if ([IO.File]::Exists($zip)) { return }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $tmp = $zip + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         $archive = [IO.Compression.ZipFile]::Open($tmp,'Create')
         try {
-            foreach ($file in @('1-Install.cmd','2-Sync.cmd','3-Once.cmd','4-Unlink.cmd','Bridge.ps1','README.txt','建议.md','HaifengHelper/HaifengHelper.toc','HaifengHelper/Advice.lua','HaifengHelper/Collect.lua','HaifengHelper/Notebook.lua','HaifengHelper/Panel.lua')) {
-                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $PSScriptRoot $file),("HaifengHelper-1.1.0/"+$file))
+            foreach ($file in @('1-Install.cmd','2-Sync.cmd','3-Once.cmd','4-Unlink.cmd','Bridge.ps1','README.txt','Guide.txt','HaifengHelper/HaifengHelper.toc','HaifengHelper/Advice.lua','HaifengHelper/Collect.lua','HaifengHelper/Notebook.lua','HaifengHelper/Panel.lua')) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $PSScriptRoot $file),("HaifengHelper-1.2.0/"+$file))
             }
         } finally { $archive.Dispose() }
         [IO.File]::Move($tmp,$zip)
@@ -107,9 +107,9 @@ function Install-Notebook {
         $to=Join-Path $LocalRoot $file
         if ($from -ne $to) { [IO.File]::Copy($from,$to,$true) }
     }
-    foreach ($file in @('建议.md','README.txt')) {
+    foreach ($file in @('Guide.txt','README.txt')) {
         $to=Join-Path $data $file
-        if ($file -eq 'README.txt') { $to=Join-Path $data '使用说明-1.1.0.txt' }
+        if ($file -eq 'README.txt') { $to=Join-Path $data '使用说明-1.2.0.txt' }
         if (![IO.File]::Exists($to)) { [IO.File]::Copy((Join-Path $PSScriptRoot $file),$to) }
     }
     Save-PlainFile $Config (ConvertTo-Json -InputObject @{Game=$path;Notes=$data})
@@ -117,32 +117,72 @@ function Install-Notebook {
 
 }
 
-# Parse only a tagged UTF-8 string. Never dot-source or evaluate SavedVariables.
-function Get-SnapshotTime([string]$Content) {
-    if ($Content -cmatch '(?m)^采集时间 [^\r\n]*  ·  HaifengHelper v1  ·  (\d{9,12})\r?$') { return [long]$Matches[1] }
-    return 0
-}
-function Export-Snapshots([string]$File) {
-    $raw = Read-Limited $File 16777216
-    if ($raw -notmatch '(?m)^\s*HaifengHelperDB\s*=\s*\{' -or $raw -notmatch '\}\s*$') { throw '正在等待游戏写完存档。' }
-    $records = [regex]::Matches($raw,'"HF1:([^"\\\r\n]+)"')
-    if ($records.Count -eq 0) { throw '未发现完整角色快照，请进入游戏后输入 /reload。' }
-    foreach ($record in $records) {
-        $doc = $record.Groups[1].Value.Replace('%0A',([string][char]10)).Replace('%22','"').Replace('%5C','\').Replace('%25','%')
-        if ($doc -cnotmatch '\A# ([\p{L}\p{M}\p{Nd} _·''（）()－-]{1,100})\n\n采集时间 ') { throw '角色文件名异常，未导出。' }
-        $role = $Matches[1]
-        $when = Get-SnapshotTime $doc
-        if (!$when -or !$doc.Contains("## 任务")) { throw '数据不完整，保留上次导出。' }
-        $out = Join-Path $OutDir ($role+'.md')
-        if ([IO.File]::Exists($out)) {
-            $prior = Read-Limited $out 1048576
-            $oldTime = Get-SnapshotTime $prior
-            if (!$oldTime) { throw "同名文件不属于插件，未覆盖 $role.md" }
-            if ($oldTime -gt $when -or $prior -ceq $doc) { continue }
-        }
-        Save-PlainFile $out $doc
-        Write-Host "已导出  $role.md  等待 OneDrive 上传。" -ForegroundColor Green
+# Keep the account SavedVariables byte-for-byte. This parser only verifies the
+# exact HaifengHelper data shape. Never execute a Lua file or read other addons.
+function Read-Records([string]$Text) {
+    $raw=$Text.TrimStart([char]0xfeff)
+    if ($raw -cnotmatch '(?s)^\s*HaifengHelperDB\s*=\s*\{(.*)\}\s*$') {
+        throw '请等待魔兽写完存档。原备份已保留。'
     }
+    $body=$Matches[1]
+    $times=@{}
+    foreach ($line in $body.Split([char]10)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -cnotmatch '^\s*\["([^"\\\r\n]{1,160})"\]\s*=\s*"HF1:([^"\\\r\n]+)"\s*,?\s*$') {
+            throw '本插件的存档中出现未识别字段，已停止复制。'
+        }
+        $key=$Matches[1]
+        $record=$Matches[2]
+        if (!$record.StartsWith(('# '+$key+'%0A%0A采集时间 ')) -or
+            !$record.Contains('%0A## 任务%0A') -or !$record.EndsWith('%0A') -or
+            $record -cnotmatch '^# .{1,160}?%0A%0A采集时间 [^%]+  ·  HaifengHelper v1  ·  (\d{9,12})%0A' -or
+            $times.ContainsKey($key)) { throw '存档尚未写完或记录不完整，保留上次有效备份。' }
+        $times[$key]=[long]$Matches[1]
+    }
+    if (!$times.Count) { throw '没有可用的角色记录，请进游戏输入 /reload。' }
+    return $times
+}
+
+function Export-Snapshots([string]$File) {
+    $item=Get-Item -LiteralPath $File
+    if ($item.LinkType -or $item.Length -gt 16777216) { throw '跳过链接或过大的游戏存档。' }
+    $raw=$Utf8.GetString([IO.File]::ReadAllBytes($File))
+    $current=Read-Records $raw
+    # Match only on character + realm. Never put a local account path in a cloud file.
+    $out=$null
+    $copies=@(Get-ChildItem -LiteralPath $OutDir -File -Filter 'HaifengHelper*.lua.txt' |
+        Where-Object { $_.Name -match '^HaifengHelper(-\d+)?\.lua\.txt$' })
+    foreach ($copy in $copies) {
+        if ($copy.LinkType) { continue }
+        try {
+            $prior=Read-Limited $copy.FullName 16777216
+            $old=Read-Records $prior
+        } catch { continue }
+        $overlap=$false
+        foreach ($role in $old.Keys) {
+            if ($current.ContainsKey($role)) { $overlap=$true; break }
+        }
+        if (!$overlap) { continue }
+        if ($raw -ceq $prior) { return }
+        foreach ($role in $old.Keys) {
+            if (!$current.ContainsKey($role) -or $old[$role] -gt $current[$role]) {
+                Write-Warning '备份含有更新或额外的角色记录，已保留原文件。'
+                return
+            }
+        }
+        $out=$copy.FullName
+        break
+    }
+    if (!$out) {
+        for ($i=1; $i -le 100; $i++) {
+            $name=if ($i -eq 1) { 'HaifengHelper.lua.txt' } else { "HaifengHelper-$i.lua.txt" }
+            $candidate=Join-Path $OutDir $name
+            if (!(Test-Path -LiteralPath $candidate)) { $out=$candidate; break }
+        }
+    }
+    if (!$out) { throw '备份目录中的文件过多，已停止复制。' }
+    Save-PlainFile $out $raw
+    Write-Host ("已备份本插件存档，共 "+$current.Count+" 个角色。等待 OneDrive 上传。") -ForegroundColor Green
 }
 
 # Escape text as a Lua string literal. Never accept scripts, commands, or file paths from a note.
@@ -153,12 +193,13 @@ function ConvertTo-LuaString([string]$Text) {
 function Read-Notes {
     $sources = @()
     $common = Join-Path $Notes '建议.md'
+    if (![IO.File]::Exists($common)) { $common=Join-Path $Notes 'Guide.txt' }
     if ([IO.File]::Exists($common)) { $sources += Get-Item -LiteralPath $common }
     $personal = Join-Path $Notes '角色建议'
     if ([IO.Directory]::Exists($personal)) {
         $sources += @(Get-ChildItem -LiteralPath $personal -Filter '*.md' -File | Sort-Object Name)
     }
-    if (!$sources.Count) { throw '没有找到建议.md 或角色建议，保留原有游戏内建议。' }
+    if (!$sources.Count) { throw '没有找到初始攻略或角色建议，保留原有游戏内建议。' }
     if ($sources.Count -gt 50) { throw '建议文件过多，请只保留当前角色的建议。' }
     $items = @()
     foreach ($src in $sources) {

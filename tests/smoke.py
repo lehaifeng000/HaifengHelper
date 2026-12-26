@@ -143,7 +143,7 @@ def main(temp):
             '-LocalRoot',str(local)],capture_output=True)
         assert (result.returncode==0)==ok, (result.stdout.decode(errors='replace'),result.stderr.decode(errors='replace'))
     sync('Install')
-    with zipfile.ZipFile(notes/'HaifengHelper-1.1.0.zip') as z:
+    with zipfile.ZipFile(notes/'HaifengHelper-1.2.0.zip') as z:
         assert z.testzip() is None and len(z.namelist())==12
     guide=notes/'HaifengHelperNotes'/'HaifengHelperNotes.toc'
     via_game=addon.parent/'HaifengHelperNotes'/guide.name
@@ -200,9 +200,24 @@ def main(temp):
     data+='}\n'
     save.write_text(data,encoding='utf-8')
     sync()
-    exported=notes/'角色快照'/'示例法师-测试服A.md'
-    assert exported.read_text('utf-8')==doc
-    assert (notes/'角色快照'/'示例猎人-测试服A.md').read_text('utf-8')==alt
+    exported=notes/'角色快照'/'HaifengHelper.lua.txt'
+    assert exported.read_bytes()==save.read_bytes()
+    assert not list(exported.parent.glob('*.md'))
+    assert len(list(exported.parent.iterdir()))==1
+    assert 'mock' not in exported.name
+    bad=data.replace('HaifengHelperDB = {','HaifengHelperDB = {\n["unknown"] = "other",')
+    save.write_text(bad,encoding='utf-8')
+    sync(ok=False)
+    assert exported.read_text('utf-8')==data
+    save.write_text(data,encoding='utf-8')
+    # Distinct accounts get separate files without storing account directory names.
+    second=game/'WTF'/'Account'/'private-account'/'SavedVariables'/'HaifengHelper.lua'
+    second.parent.mkdir(parents=True)
+    second.write_bytes(data.replace('测试服A','测试服B').replace('\n','\r\n').encode('utf-8'))
+    sync()
+    other=exported.parent/'HaifengHelper-2.lua.txt'
+    assert other.read_bytes()==second.read_bytes()
+    assert len(list(exported.parent.iterdir()))==2
     mt=exported.stat().st_mtime_ns
     msg='# 测试\n中文 "引号" \\ % : |Tfake|t \n" }; injected=true; --\n/run test()'
     (notes/'建议.md').write_text(msg,encoding='utf-8')
@@ -221,10 +236,10 @@ def main(temp):
     n.globals().SlashCmdList.HAIFENGHELPER('')
     save.write_text(data.replace('1767350000','1667350000'),encoding='utf-8')
     sync()
-    assert exported.read_text('utf-8')==doc
+    assert exported.read_text('utf-8')==data
     save.write_text(data[:-3],encoding='utf-8')
     sync(ok=False)
-    assert exported.read_text('utf-8')==doc
+    assert exported.read_text('utf-8')==data
     save.write_text(data.replace('1767350000','1867350000'),encoding='utf-8')
     personal.write_text('x'*26000,encoding='utf-8')
     sync(ok=False)
@@ -235,7 +250,7 @@ def main(temp):
     via_game.write_text('unrelated',encoding='utf-8')
     sync('Unlink',ok=False)
     assert via_game.read_text()=='unrelated'
-    print('PASS: Lua 5.1, startup TOC swap, two APIs, combat delay, auto toggle, snapshots, fallback, safe unlink')
+    print('PASS: Lua 5.1, startup TOC swap, two APIs, combat delay, auto toggle, raw account backups, fallback, safe unlink')
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as d:
         main(Path(d))

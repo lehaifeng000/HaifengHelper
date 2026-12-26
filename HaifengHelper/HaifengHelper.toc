@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: HaifengHelper
 ## Notes: 角色快照与离线建议，输入 /hf 打开
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: HaifengHelperDB
 ## SavedVariablesPerCharacter: HaifengHelperRead
 Advice.lua
