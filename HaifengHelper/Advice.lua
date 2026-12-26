@@ -1,3 +1,3 @@
 -- HaifengHelper offline notes v1
 local _, H = ...
-H.notes = { ["*"] = { stamp = "本地", text = "# 开始使用\n输入 /hf 查看角色。使用安装包中的同步工具导入建议，之后输入 /reload。" } }
+H.notes = { ["*"] = { stamp = "本地", text = "# 当前使用本地备用页\n未读到对应的 OneDrive 攻略。请检查攻略文件是否已下载、格式是否完整，再完全退出并启动游戏。\n输入 /hf status 可查看读取状态。角色资料仍可正常查看。" } }

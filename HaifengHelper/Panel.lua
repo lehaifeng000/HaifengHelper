@@ -6,11 +6,7 @@ local window,scroller,sheet,status,subhead
 local buttons,lines={},{}
 local chosen=0
 
-local function note()
-    local notes=H.notes or {}
-    local key=H.identity()
-    return notes[key] or notes["*"],notes[key] and "角色建议" or "通用建议"
-end
+local note=H.currentNote
 local function text(parent,font,s,x,y)
     local f=parent:CreateFontString(nil,"OVERLAY",font)
     f:SetPoint("TOPLEFT",x,y)
@@ -88,7 +84,8 @@ local function render(index)
     for i=#source+1,#lines do lines[i]:Hide() end
     sheet:SetHeight(math.max(y+8,330))
     scroller:SetVerticalScroll(0)
-    status:SetText(muted.."保存到磁盘请用 /reload 或正常下线   ·   更新建议后也请 /reload|r")
+    status:SetText(muted.."新攻略在启动游戏时读取   ·   /hf auto 切换新攻略自动显示|r")
+    if index==0 then H.markRead(n) end
 end
 local function refresh()
     local ok=H.capture()
@@ -159,19 +156,45 @@ SLASH_HAIFENGHELPER1="/hf"
 SLASH_HAIFENGHELPER2="/haifenghelper"
 SlashCmdList.HAIFENGHELPER=function(msg)
     msg=(msg or ""):lower():match("^%s*(.-)%s*$")
-    if msg=="save" then
+    if msg=="status" then
+        local n,scope=note()
+        say(scope.."  "..(n and plain(n.stamp) or "无版本").."   自动弹窗"..(HaifengHelperRead.auto==false and "关闭" or "开启"))
+        if not H.pages then
+            say("没有读到有效的 HaifengHelperNotes.toc。请检查目录连接和本机文件，完全重启游戏后再试。")
+        end
+    elseif msg=="auto" then
+        HaifengHelperRead.auto=HaifengHelperRead.auto==false
+        say(HaifengHelperRead.auto and "有新攻略时自动打开。" or "已关闭自动弹窗，输入 /hf 随时查看。")
+    elseif msg=="save" then
         if H.capture() then say("快照已采集，请再输入 /reload 写入磁盘。")
         else say("暂时无法采集，请稍后再试。") end
     elseif msg=="" and window and window:IsShown() then window:Hide()
     else open(({stats=1,talent=2,gear=3,bag=4,quest=5})[msg] or 0) end
 end
 local events=CreateFrame("Frame")
+local function showNew()
+    if not H.shouldOpen() then return end
+    if InCombatLockdown and InCombatLockdown() then
+        events:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    if window and window:IsShown() then return end
+    open(0)
+end
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent",function(_,ev)
     if ev=="PLAYER_LOGOUT" then H.capture() return end
-    local n=note()
-    say("输入 /hf 查看建议和角色。"..(n and ("  建议版本 "..plain(n.stamp)) or ""))
-    if C_Timer and C_Timer.After then C_Timer.After(4,function() H.capture() end)
-    else H.capture() end
+    if ev=="PLAYER_REGEN_ENABLED" then
+        events:UnregisterEvent(ev)
+        showNew()
+        return
+    end
+    H.loadNotebook()
+    local n,scope=note()
+    say((n and (scope.."  "..plain(n.stamp).."   ") or "").."输入 /hf 查看。")
+    local function ready()
+        if H.shouldOpen() then showNew() else H.capture() end
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(3,ready) else ready() end
 end)

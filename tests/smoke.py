@@ -74,13 +74,16 @@ SlashCmdList={} UISpecialFrames={}
 local proto={}
 local function empty() end
 local function mock() return setmetatable({},{__index=function(t,k) return proto[k] or empty end}) end
+opens=0
+proto.Show=function(self) if self==notebook then opens=opens+1 end end
 proto.CreateFontString=mock
 proto.CreateTexture=mock
 proto.GetStringHeight=function() return 15 end
 proto.SetScript=function(self,k,v) self[k]=v end
 proto.IsShown=function() return false end
-function CreateFrame()
+function CreateFrame(_,name)
     local f=mock()
+    if name=="HaifengHelperNotebook" then notebook=f end
     if not events then events=f end
     return f
 end
@@ -93,6 +96,35 @@ def load_addon(path):
     for line in (path/'HaifengHelper.toc').read_text('utf-8').splitlines():
         if line.endswith('.lua'):
             l.execute((path/line).read_text('utf-8'), 'HaifengHelper', l.globals().H)
+    return l
+
+def login(addon, path, last=None, combat=False, classic=False):
+    """Simulate the metadata WoW scans at startup, without running any cloud code."""
+    l=load_addon(addon)
+    fields={}
+    for row in path.read_text('utf-8-sig').splitlines():
+        assert row.startswith('## ')
+        k,v=row[3:].split(': ',1)
+        fields[k]=v
+    l.globals().meta=l.table_from(fields)
+    l.globals().HaifengHelperRead=l.table_from({'lastText':last})
+    l.globals().inCombat=combat
+    l.execute('''
+        function GetAddOnMetadata(name,k)
+            assert(name=="HaifengHelperNotes")
+            return meta[k]
+        end
+        function InCombatLockdown() return inCombat end
+        function CaughtLoad() error("data addon must never be loaded") end
+        LoadAddOn=CaughtLoad
+        C_AddOns={GetAddOnMetadata=GetAddOnMetadata,LoadAddOn=CaughtLoad}
+        C_Timer={After=function(seconds,func) delayed=func end}
+    ''')
+    if classic:
+        l.execute('C_AddOns=nil')
+    else:
+        l.execute('GetAddOnMetadata=nil')
+    l.execute('events:OnEvent("PLAYER_LOGIN"); delayed()')
     return l
 
 def main(temp):
@@ -111,8 +143,42 @@ def main(temp):
             '-LocalRoot',str(local)],capture_output=True)
         assert (result.returncode==0)==ok, (result.stdout.decode(errors='replace'),result.stderr.decode(errors='replace'))
     sync('Install')
-    with zipfile.ZipFile(notes/'HaifengHelper-1.0.0.zip') as z:
-        assert z.testzip() is None and len(z.namelist())==10
+    with zipfile.ZipFile(notes/'HaifengHelper-1.1.0.zip') as z:
+        assert z.testzip() is None and len(z.namelist())==12
+    guide=notes/'HaifengHelperNotes'/'HaifengHelperNotes.toc'
+    via_game=addon.parent/'HaifengHelperNotes'/guide.name
+    assert via_game.samefile(guide)
+    original=guide.read_bytes()
+    sync('Install')
+    assert guide.read_bytes()==original
+    live=login(addon,via_game)
+    old=live.globals().HaifengHelperRead.lastText
+    assert old and '第一次打开冒险手记' in old
+    assert live.globals().opens==1
+    assert login(addon,via_game,last=old).globals().opens==0
+    live.globals().SlashCmdList.HAIFENGHELPER('status')
+    # A cloud file replacement must survive without the installer or bridge.
+    updated='## X-HF-001: @示例法师-测试服A\n## X-HF-002: # 更新攻略\n## X-HF-003: /run injected=true\n'
+    header=original.decode().split('## X-HF-Lines:')[0]
+    staged=guide.with_suffix('.tmp')
+    staged.write_text(header+'## X-HF-Lines: 3\n'+updated,encoding='utf-8')
+    staged.replace(guide)
+    follow=login(addon,via_game,last=old,combat=True,classic=True)
+    assert follow.globals().HaifengHelperRead.lastText==old
+    assert follow.globals().H.shouldOpen() and follow.globals().opens==0
+    follow.execute('inCombat=false; events:OnEvent("PLAYER_REGEN_ENABLED")')
+    assert follow.globals().opens==1
+    assert follow.globals().HaifengHelperRead.lastText=='# 更新攻略\n/run injected=true'
+    assert follow.globals().injected is None
+    follow.execute('HaifengHelperRead.lastText=nil; SlashCmdList.HAIFENGHELPER("auto")')
+    assert not follow.globals().H.shouldOpen()
+    follow.execute('SlashCmdList.HAIFENGHELPER("auto")')
+    assert follow.globals().H.shouldOpen()
+    guide.write_text(header+'## X-HF-Lines: 4\n'+updated,encoding='utf-8')
+    assert login(addon,via_game).globals().H.pages is None
+    guide.write_text(header+'Unexpected.lua\n',encoding='utf-8')
+    sync('Install',ok=False)
+    guide.write_bytes(original)
     l=load_addon(addon)
     l.execute('events:OnEvent("PLAYER_LOGIN")')
     for tab in ('','gear','quest','talent','bag','stats','save'):
@@ -144,6 +210,10 @@ def main(temp):
     personal.write_text('单人任务建议',encoding='utf-8')
     sync('Install')
     assert mt==exported.stat().st_mtime_ns
+    assert guide.read_bytes()==original
+    sync('Unlink')
+    assert not via_game.exists() and guide.read_bytes()==original
+    sync()
     n=load_addon(addon)
     assert n.globals().injected is None
     assert n.globals().H.notes['*'].text==msg
@@ -160,7 +230,12 @@ def main(temp):
     sync(ok=False)
     assert '1867350000' in exported.read_text('utf-8')
     assert load_addon(addon).globals().H.notes['示例法师-测试服A'].text=='单人任务建议'
-    print('PASS: Lua 5.1, panel, both API variants, two characters, installer, backup, bidirectional sync, invalid files, inert text')
+    # Never delete or overwrite an unrelated folder, even with the expected name.
+    via_game.parent.mkdir()
+    via_game.write_text('unrelated',encoding='utf-8')
+    sync('Unlink',ok=False)
+    assert via_game.read_text()=='unrelated'
+    print('PASS: Lua 5.1, startup TOC swap, two APIs, combat delay, auto toggle, snapshots, fallback, safe unlink')
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as d:
         main(Path(d))
